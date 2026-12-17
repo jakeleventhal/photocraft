@@ -1262,3 +1262,19 @@ fn path_placement_lower_half_reads_the_second_line_left_to_right_below() {
     assert_eq!(lines(&s), open);
     assert!(r["note"].as_str().is_some_and(|n| n.contains("open path")), "the result says it has no effect: {r}");
 }
+
+/// The missing font of a layer with no characters is its one zero-length run: Replace needs the range `(0, 0)` to
+/// restyle it, and the ranges of text with characters are unchanged.
+#[test]
+fn missing_font_ranges_cover_an_empty_layer_and_the_runs_of_a_filled_one() {
+    let mut s = session(8);
+    let id = text_layer(&mut s, "Hello");
+    s.execute("type.setStyle", json!({"layer": id.0, "font": "No Such Font Family"})).unwrap();
+    assert_eq!(missing_font_ranges(text(&s, id)), vec![(0, 5)]);
+    s.execute("type.edit", json!({"layer": id.0, "text": ""})).unwrap();
+    assert_eq!(missing_fonts_in_layer(text(&s, id)), vec!["No Such Font Family".to_owned()], "the empty layer's font is missing");
+    assert_eq!(missing_font_ranges(text(&s, id)), vec![(0, 0)]);
+    let runs = json!([{"start": 0, "end": 0, "font": photocraft_text::fonts::DEFAULT_FAMILY, "fontStyle": "Regular"}]);
+    s.execute("type.edit", json!({"layer": id.0, "runs": runs})).unwrap();
+    assert!(missing_font_ranges(text(&s, id)).is_empty(), "the replacement restyles the empty run");
+}

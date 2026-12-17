@@ -202,7 +202,16 @@ fn at(m: [f64; 6], x: f64, y: f64) -> (f64, f64) {
 /// first line keeps its place, and an open path or a single line is laid out as before.
 #[test]
 fn lower_half_puts_the_lines_after_the_first_upright_opposite_the_start() {
-    let line = |baseline: f32, x0: f32, x1: f32| crate::layout::LineInfo { range: 0..0, baseline, x0, x1, ascent: 16.0, descent: 4.0, paragraph: 0 };
+    let line = |baseline: f32, x0: f32, x1: f32| crate::layout::LineInfo {
+        range: 0..0,
+        baseline,
+        x0,
+        x1,
+        ascent: 16.0,
+        descent: 4.0,
+        paragraph: 0,
+        empty_caret_x: None,
+    };
     let two = crate::TextLayout { lines: vec![line(0.0, -30.0, 30.0), line(24.0, -40.0, 40.0)], ..Default::default() };
     let one = crate::TextLayout { lines: vec![line(0.0, -30.0, 30.0)], ..Default::default() };
     let shape = |lower_half: bool, closed: bool, end: Option<f32>| {
@@ -260,7 +269,8 @@ fn lower_half_puts_the_lines_after_the_first_upright_opposite_the_start() {
 /// each line stays on that line's run, and a click on the lower run lands in the lower lines.
 #[test]
 fn lower_half_marks_follow_their_line_when_the_boxes_overlap() {
-    let line = |baseline: f32| crate::layout::LineInfo { range: 0..0, baseline, x0: -30.0, x1: 30.0, ascent: 20.0, descent: 6.0, paragraph: 0 };
+    let line =
+        |baseline: f32| crate::layout::LineInfo { range: 0..0, baseline, x0: -30.0, x1: 30.0, ascent: 20.0, descent: 6.0, paragraph: 0, empty_caret_x: None };
     let layout = crate::TextLayout { lines: vec![line(0.0), line(24.0), line(48.0)], ..Default::default() };
     let mut path = ellipse();
     path.closed = true;
@@ -289,7 +299,16 @@ fn lower_half_marks_follow_their_line_when_the_boxes_overlap() {
 /// narrow the first line's window and hide glyphs of the other lines.
 #[test]
 fn lower_half_without_a_lower_baseline_changes_nothing() {
-    let line = |baseline: f32, x0: f32, x1: f32| crate::layout::LineInfo { range: 0..0, baseline, x0, x1, ascent: 16.0, descent: 4.0, paragraph: 0 };
+    let line = |baseline: f32, x0: f32, x1: f32| crate::layout::LineInfo {
+        range: 0..0,
+        baseline,
+        x0,
+        x1,
+        ascent: 16.0,
+        descent: 4.0,
+        paragraph: 0,
+        empty_caret_x: None,
+    };
     let layout = crate::TextLayout { lines: vec![line(0.0, -10.0, 10.0), line(0.0, -40.0, 40.0)], ..Default::default() };
     let shape = |lower_half| {
         let mut path = ellipse();
