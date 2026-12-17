@@ -39,6 +39,44 @@ pub(crate) fn render_content(layer: &Layer, rect: Rect, cx: &Ctx) -> Option<Buff
     }
 }
 
+/// A fill layer's stored pixels. A solid colour goes on past the canvas, where Photoshop's stop,
+/// so outer effects at the canvas edge (a drop shadow) are cast from there too; a cache that
+/// itself reaches past the canvas (the CMYK split route's) is kept there. Other fills, and stored
+/// pixels that failed to decode, keep only what is stored: nothing says how they would go on.
+fn cached_fill_with<A: BufferAlloc>(layer: &Layer, f: &Fill, cache: &Surface, rect: Rect, cx: &Ctx, alloc: &A) -> Result<Buffer, A::Error> {
+    let mut buf = surface_to_scratch_with(cache, rect, alloc)?;
+    if cx.canvas.contains_rect(&rect) || !matches!(f, Fill::Solid(_)) {
+        return Ok(buf);
+    }
+    let stored = cache.content_bounds();
+    if stored.is_empty() {
+        return Ok(buf);
+    }
+    let colour = render_fill_content_with(layer, f, Rect::new(rect.x0, rect.y0, rect.x0 + 1, rect.y0 + 1), cx, alloc)?.px[0];
+    let width = rect.width() as usize;
+    for (i, p) in buf.px.iter_mut().enumerate() {
+        let (x, y) = (rect.x0 + (i % width) as i32, rect.y0 + (i / width) as i32);
+        if !cx.canvas.contains(x, y) && !stored.contains(x, y) {
+            *p = colour;
+        }
+    }
+    Ok(buf)
+}
+
+/// A fill layer's fill rendered over `rect`.
+fn render_fill_content_with<A: BufferAlloc>(layer: &Layer, f: &Fill, rect: Rect, cx: &Ctx, alloc: &A) -> Result<Buffer, A::Error> {
+    if cx.mode != photocraft_color::ColorMode::Cmyk {
+        return render_fill_with(f, rect, fill_frame(layer, cx.canvas), cx.patterns, adjustment_quantum(cx.depth), alloc);
+    }
+    let frame = fill_frame(layer, cx.canvas);
+    let native_rect = if matches!(f, Fill::Solid(_)) { Rect::new(0, 0, 1, 1) } else { rect };
+    match gradient_fill::render_cmyk_fill(f, native_rect, frame, cx.depth) {
+        Some(s) if matches!(f, Fill::Solid(_)) => alloc.filled(rect, s.rgba(0, 0)),
+        Some(s) => surface_to_buffer_with(&s, rect, alloc),
+        None => render_fill_with(f, rect, frame, cx.patterns, adjustment_quantum(cx.depth), alloc),
+    }
+}
+
 pub(crate) fn render_content_with<A: BufferAlloc>(layer: &Layer, rect: Rect, cx: &Ctx, alloc: &A) -> Result<Option<Buffer>, A::Error> {
     let mut buf = match &layer.content {
         LayerContent::Group(g) => {
@@ -48,17 +86,8 @@ pub(crate) fn render_content_with<A: BufferAlloc>(layer: &Layer, rect: Rect, cx:
         }
         LayerContent::Fill(f) => match &layer.fill_cache {
             // Photoshop's own rendering, valid while the fill is unchanged.
-            Some(c) if c.fill == *f => surface_to_scratch_with(&c.surface, rect, alloc)?,
-            _ if cx.mode == photocraft_color::ColorMode::Cmyk => {
-                let frame = fill_frame(layer, cx.canvas);
-                let native_rect = if matches!(f, Fill::Solid(_)) { Rect::new(0, 0, 1, 1) } else { rect };
-                match gradient_fill::render_cmyk_fill(f, native_rect, frame, cx.depth) {
-                    Some(s) if matches!(f, Fill::Solid(_)) => alloc.filled(rect, s.rgba(0, 0))?,
-                    Some(s) => surface_to_buffer_with(&s, rect, alloc)?,
-                    None => render_fill_with(f, rect, frame, cx.patterns, adjustment_quantum(cx.depth), alloc)?,
-                }
-            }
-            _ => render_fill_with(f, rect, fill_frame(layer, cx.canvas), cx.patterns, adjustment_quantum(cx.depth), alloc)?,
+            Some(c) if c.fill == *f => cached_fill_with(layer, f, &c.surface, rect, cx, alloc)?,
+            _ => render_fill_content_with(layer, f, rect, cx, alloc)?,
         },
         LayerContent::Adjustment(_) => return Ok(None),
         _ => match layer.surface() {
