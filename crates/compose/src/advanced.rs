@@ -295,8 +295,8 @@ pub(crate) fn composite_clipped_individually_with<A: BufferAlloc>(
 /// together ([`composite_clipped_faded_with`]). A base with effects or a knockout keeps drawing
 /// them faded on their own, as nothing shows how its masks would shape them in a faded group.
 /// So does a Dissolve base, whose opacity scatters pixels rather than fading them, a gradient or
-/// pattern fill its masks lay out, which would move without them, and a Frame, whose stroke
-/// follows its vector mask.
+/// pattern fill its masks lay out, which would move without them, a Frame, whose stroke follows
+/// its vector mask, and a type layer, which blends through its own text gamma.
 fn fades_clipped_as_group(layer: &Layer, canvas: Rect) -> bool {
     let laid_out_by_masks = matches!(&layer.content, LayerContent::Fill(f) if !matches!(f, Fill::Solid(_))) && fill_frame(layer, canvas) != canvas;
     !effects::has_effects(layer)
@@ -304,6 +304,7 @@ fn fades_clipped_as_group(layer: &Layer, canvas: Rect) -> bool {
         && layer.blend != BlendMode::Dissolve
         && !laid_out_by_masks
         && shape_split::frame_shape(layer).is_none()
+        && !matches!(layer.content, LayerContent::Text(_))
 }
 
 /// Blend Clipped Layers as Group off, as Photoshop draws it: the base, then each visible clipped

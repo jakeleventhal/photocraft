@@ -361,6 +361,26 @@ fn a_frame_base_keeps_its_stroke_under_individually_blended_clipped_layers() {
     }
 }
 
+/// A type layer blends through its own text gamma, so a type base keeps its look under
+/// individually blended clipped layers where they draw nothing.
+#[test]
+fn a_type_base_keeps_its_blending_beside_individually_blended_clipped_layers() {
+    for depth in DEPTHS {
+        let mut d = doc(depth, true);
+        let pixels = solid(&d, "glyphs", full(&d), [0.0, 0.0, 0.0, 1.0]);
+        let mut text = Layer::new("type", LayerContent::Text(photocraft_doc::TextLayer { cache: pixels.surface().cloned(), ..Default::default() }));
+        text.opacity = 0.5;
+        text.advanced.blend_clipped = false;
+        d.layers.push(text);
+        let alone = render(&d, Rect::from_xywh(9, 2, 1, 1)).px[0];
+        let mut clip = solid(&d, "clip", Rect::new(0, 0, 3, 8), BLUE);
+        clip.clipped = true;
+        d.layers.push(clip);
+        let clipped = render(&d, Rect::from_xywh(9, 2, 1, 1)).px[0];
+        assert!(close(alone, clipped), "{depth:?}: {alone:?} then {clipped:?}");
+    }
+}
+
 fn overlay(c: [f32; 3]) -> Effect {
     Effect::ColorOverlay { common: FxCommon::new(BlendMode::Normal, 1.0), color: Color::rgb(c[0], c[1], c[2]) }
 }
