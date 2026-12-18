@@ -11,8 +11,9 @@
 //! - **Blend Clipped Layers as Group off.** The base composites at full opacity without its
 //!   masks; each clipped layer then composites onto the result in its own mode, kept inside the
 //!   base's shape, and the base's opacity and masks fade the whole result into the backdrop, as a
-//!   group's do. A base with effects, a knockout, Dissolve, or a fill its masks lay out instead
-//!   composites alone, its clipped layers kept inside its alpha with masks, times its opacity.
+//!   group's do. A base with effects, a knockout, Dissolve, a gradient or pattern fill its masks
+//!   lay out, or a Frame stroke instead composites alone, its clipped layers kept inside its
+//!   alpha with masks, times its opacity.
 //! - **Transparency Shapes Layer off.** The layer's effects and knockout cover the whole layer
 //!   (its masks still apply) instead of following its transparency. In the special eight
 //!   ([`crate::psblend::fill_is_special`]) the layer's own transparency then blends as Fill does
@@ -33,12 +34,12 @@
 use std::borrow::Cow;
 
 use photocraft_color::blend::BlendMode;
-use photocraft_doc::{Knockout, Layer, LayerContent};
+use photocraft_doc::{Fill, Knockout, Layer, LayerContent};
 use photocraft_geom::Rect;
 
 use crate::content::{fill_frame, render_content_with};
 use crate::extents::recycle_mask;
-use crate::{Buffer, BufferAlloc, Ctx, effects, mask_vals};
+use crate::{Buffer, BufferAlloc, Ctx, effects, mask_vals, shape_split};
 
 /// Where a layer stack sits, for knockouts: at the document's top level, and/or inside an
 /// isolated (non-pass-through) group. Photoshop stops a deep knockout at the bottom of the
@@ -293,11 +294,16 @@ pub(crate) fn composite_clipped_individually_with<A: BufferAlloc>(
 /// Whether `layer`'s opacity and masks fade it and its individually blended clipped layers
 /// together ([`composite_clipped_faded_with`]). A base with effects or a knockout keeps drawing
 /// them faded on their own, as nothing shows how its masks would shape them in a faded group.
-/// So does a Dissolve base, whose opacity scatters pixels rather than fading them, and a fill
-/// its masks lay out, which would move without them.
+/// So does a Dissolve base, whose opacity scatters pixels rather than fading them, a gradient or
+/// pattern fill its masks lay out, which would move without them, and a Frame, whose stroke
+/// follows its vector mask.
 fn fades_clipped_as_group(layer: &Layer, canvas: Rect) -> bool {
-    let framed_by_masks = matches!(layer.content, LayerContent::Fill(_)) && fill_frame(layer, canvas) != canvas;
-    !effects::has_effects(layer) && layer.advanced.knockout == Knockout::None && layer.blend != BlendMode::Dissolve && !framed_by_masks
+    let laid_out_by_masks = matches!(&layer.content, LayerContent::Fill(f) if !matches!(f, Fill::Solid(_))) && fill_frame(layer, canvas) != canvas;
+    !effects::has_effects(layer)
+        && layer.advanced.knockout == Knockout::None
+        && layer.blend != BlendMode::Dissolve
+        && !laid_out_by_masks
+        && shape_split::frame_shape(layer).is_none()
 }
 
 /// Blend Clipped Layers as Group off, as Photoshop draws it: the base, then each visible clipped

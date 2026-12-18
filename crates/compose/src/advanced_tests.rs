@@ -307,6 +307,60 @@ fn a_fill_laid_out_by_its_mask_keeps_its_frame_under_individually_blended_clippe
     }
 }
 
+/// A solid colour fill paints the same wherever its masks frame it, so a masked one fades its
+/// clipped layers with it as a pixel layer does.
+#[test]
+fn a_masked_solid_fill_fades_its_clipped_layers_as_a_pixel_layer_does() {
+    use photocraft_doc::Fill;
+    for depth in DEPTHS {
+        let mut d = doc(depth, true);
+        let mut m = photocraft_raster::Surface::new(PixelFormat::new(ColorMode::Grayscale, depth, false));
+        m.fill_rect(Rect::new(2, 0, 6, 8), &photocraft_raster::from_rgba(&m.format(), GRAY));
+        let mask = LayerMask { surface: m, enabled: true, linked: true, density: 1.0, feather: 0.0 };
+        let mut base = Layer::new("red", LayerContent::Fill(Fill::Solid(Color::rgb(1.0, 0.0, 0.0))));
+        base.mask = Some(mask.clone());
+        base.advanced.blend_clipped = false;
+        let mut clip = solid(&d, "clip", full(&d), BLUE);
+        clip.clipped = true;
+        d.layers.push(base);
+        d.layers.push(clip);
+        let fill = render(&d, d.bounds());
+        let mut pixels = solid(&d, "red", full(&d), RED);
+        pixels.mask = Some(mask);
+        pixels.advanced.blend_clipped = false;
+        d.layers[1] = pixels;
+        let raster = render(&d, d.bounds());
+        assert!(fill.px.iter().zip(&raster.px).all(|(a, b)| close(*a, *b)), "{depth:?}: {:?} vs {:?}", fill.px, raster.px);
+    }
+}
+
+/// A Frame's stroke follows its vector mask, so a Frame base keeps it under individually blended
+/// clipped layers.
+#[test]
+fn a_frame_base_keeps_its_stroke_under_individually_blended_clipped_layers() {
+    use photocraft_doc::Fill;
+    use photocraft_doc::vector::{Path, ShapeStroke, StrokeAlign, Subpath, VectorMask};
+    for depth in DEPTHS {
+        let mut d = doc(depth, true);
+        let mut frame = Layer::group("Frame 1", vec![solid(&d, "art", full(&d), RED)]);
+        frame.vector_mask = Some(VectorMask::new(Path::new(vec![Subpath::polygon(&[(3.0, 2.0), (9.0, 2.0), (9.0, 6.0), (3.0, 6.0)])])));
+        if let LayerContent::Group(g) = &mut frame.content {
+            g.frame_stroke = Some(ShapeStroke { width: 1.0, align: StrokeAlign::Outside, paint: Fill::Solid(Color::rgb(0.0, 0.0, 1.0)), ..Default::default() });
+        }
+        frame.advanced.blend_clipped = false;
+        d.layers.push(frame);
+        let alone = render(&d, d.bounds());
+        let mut clip = solid(&d, "clip", Rect::new(6, 4, 7, 5), GREEN);
+        clip.clipped = true;
+        d.layers.push(clip);
+        let clipped = render(&d, d.bounds());
+        let width = d.bounds().width() as usize;
+        let stroke = (2 * width) + 2;
+        assert!(close(alone.px[stroke], BLUE), "{depth:?}: no stroke at (2, 2): {:?}", alone.px[stroke]);
+        assert!(close(clipped.px[stroke], BLUE), "{depth:?}: the stroke at (2, 2) became {:?}", clipped.px[stroke]);
+    }
+}
+
 fn overlay(c: [f32; 3]) -> Effect {
     Effect::ColorOverlay { common: FxCommon::new(BlendMode::Normal, 1.0), color: Color::rgb(c[0], c[1], c[2]) }
 }
