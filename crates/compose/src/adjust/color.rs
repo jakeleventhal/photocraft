@@ -8,10 +8,23 @@ use super::{D50, HueRange, SRGB_TO_XYZ_D50, SampleType, Transfer, XYZ_D50_TO_SRG
 /// Photoshop's merged image of psd-tools' huesaturation_saturation_rgb.psd, where adding the
 /// amounts gave -3. The sum is stored as the one saturation with that factor.
 ///
+/// With `eight_bit` the ranges take the reference's measured 8-bit edges ([`HueRange::weight_8bit`])
+/// and a hard edge takes in the table step it falls in, so the lookup's interpolation doesn't fade
+/// the hues just inside it: hue 15.06 is fully in 345/345/15/15 (#14744). Other depths were not
+/// measured and keep the sliders' ramp.
+///
 /// With `hdr` (a 32-bit document) the saturations add as amounts, as before: that depth scales
 /// a range's saturation in its own steps ([`hdr_saturation_factor`]), and no reference image
 /// shows how overlapping ranges combine there.
-pub fn hue_range_tables(ranges: &[HueRange; 6], hdr: bool) -> [Vec<f32>; 3] {
+pub fn hue_range_tables(ranges: &[HueRange; 6], eight_bit: bool, hdr: bool) -> [Vec<f32>; 3] {
+    let step = 360.0 / (LUT_SIZE - 1) as f32;
+    let weight = |r: &HueRange, deg: f32| {
+        if !eight_bit {
+            return r.weight(deg);
+        }
+        let w = r.weight_8bit(deg);
+        if w == 0.0 && r.weight_8bit(deg - step).max(r.weight_8bit(deg + step)) == 1.0 { 1.0 } else { w }
+    };
     // A range's saturation factor, and its inverse, which the compositor reads back. Each range's
     // factor depends only on its own setting and coverage, so raising one range never lowers
     // another's. Where it covers the hue fully it is the compositor's own (up to 512, as a master
@@ -27,8 +40,8 @@ pub fn hue_range_tables(ranges: &[HueRange; 6], hdr: bool) -> [Vec<f32>; 3] {
     };
     let amount = |f: f64| if f > 1.0 { 1.0 - 1.0 / f } else { f - 1.0 };
     let at = |k: usize| {
-        let deg = k as f32 / (LUT_SIZE - 1) as f32 * 360.0;
-        let covering = || ranges.iter().filter(|r| !r.is_neutral()).map(move |r| (r, r.weight(deg))).filter(|&(_, w)| w > 0.0);
+        let deg = k as f32 * step;
+        let covering = || ranges.iter().filter(|r| !r.is_neutral()).map(move |r| (r, weight(r, deg))).filter(|&(_, w)| w > 0.0);
         let (hue, factor_change, lightness) = covering().fold((0.0f32, 0.0f64, 0.0f32), |acc, (r, w)| {
             let change = factor(f64::from((r.saturation / 100.0).clamp(-1.0, 1.0)), w) - 1.0;
             (acc.0 + w * r.hue, acc.1 + f64::from(w) * change, acc.2 + w * r.lightness / 100.0)
