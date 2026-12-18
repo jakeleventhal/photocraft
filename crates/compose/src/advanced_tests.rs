@@ -263,6 +263,50 @@ fn a_base_mask_fades_its_individually_blended_clipped_layers_with_it() {
     }
 }
 
+/// A Dissolve base scatters its pixels by its opacity rather than fading them, and keeps doing so
+/// where its individually blended clipped layer has no pixels.
+#[test]
+fn a_dissolve_base_keeps_scattering_beside_individually_blended_clipped_layers() {
+    for depth in DEPTHS {
+        let mut d = doc(depth, false);
+        let mut base = solid(&d, "base", full(&d), RED);
+        base.blend = BlendMode::Dissolve;
+        base.opacity = 0.5;
+        base.advanced.blend_clipped = false;
+        let mut clip = solid(&d, "clip", Rect::new(0, 0, 6, 8), BLUE);
+        clip.clipped = true;
+        d.layers.push(base);
+        d.layers.push(clip);
+        let right = render(&d, Rect::new(6, 0, 12, 8));
+        assert!(right.px.iter().all(|p| p[3] < E || p[3] > 1.0 - E), "{depth:?}: {:?}", right.px);
+    }
+}
+
+/// A fill its masks lay out, here a gradient in a hide-all mask's painted area, keeps that layout
+/// under individually blended clipped layers: without its masks it would span the canvas.
+#[test]
+fn a_fill_laid_out_by_its_mask_keeps_its_frame_under_individually_blended_clipped_layers() {
+    use photocraft_doc::{Fill, GradientStyle};
+    for depth in DEPTHS {
+        let mut d = doc(depth, true);
+        let fill = Fill::gradient(vec![(0.0, Color::BLACK), (1.0, Color::WHITE)], 0.0, 1.0, GradientStyle::Linear, false);
+        let mut base = Layer::new("gradient", LayerContent::Fill(fill));
+        let mut m = photocraft_raster::Surface::new(PixelFormat::new(ColorMode::Grayscale, depth, false));
+        m.fill_rect(Rect::new(2, 0, 6, 8), &photocraft_raster::from_rgba(&m.format(), WHITE));
+        base.mask = Some(LayerMask { surface: m, enabled: true, linked: true, density: 1.0, feather: 0.0 });
+        base.opacity = 0.5;
+        let mut clip = solid(&d, "clip", full(&d), WHITE);
+        clip.clipped = true;
+        clip.blend = BlendMode::Multiply;
+        d.layers.push(base);
+        d.layers.push(clip);
+        let grouped = render(&d, d.bounds());
+        d.layers[1].advanced.blend_clipped = false;
+        let individually = render(&d, d.bounds());
+        assert!(grouped.px.iter().zip(&individually.px).all(|(a, b)| close(*a, *b)), "{depth:?}: {:?} vs {:?}", grouped.px, individually.px);
+    }
+}
+
 fn overlay(c: [f32; 3]) -> Effect {
     Effect::ColorOverlay { common: FxCommon::new(BlendMode::Normal, 1.0), color: Color::rgb(c[0], c[1], c[2]) }
 }

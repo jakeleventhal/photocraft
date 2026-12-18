@@ -8,9 +8,11 @@
 //!   and grouped clipping layers stop a deep knockout at their bottom, as Photoshop renders it
 //!   (see [`Scope`]); pass-through groups let it through. Fill opacity sets how much of the layer
 //!   shows over the knocked-out area, layer opacity how strong the whole knockout is.
-//! - **Blend Clipped Layers as Group off.** The base composites alone; each clipped layer then
-//!   composites onto the result in its own mode, kept inside the base's shape (its alpha with
-//!   masks, times its opacity).
+//! - **Blend Clipped Layers as Group off.** The base composites at full opacity without its
+//!   masks; each clipped layer then composites onto the result in its own mode, kept inside the
+//!   base's shape, and the base's opacity and masks fade the whole result into the backdrop, as a
+//!   group's do. A base with effects, a knockout, Dissolve, or a fill its masks lay out instead
+//!   composites alone, its clipped layers kept inside its alpha with masks, times its opacity.
 //! - **Transparency Shapes Layer off.** The layer's effects and knockout cover the whole layer
 //!   (its masks still apply) instead of following its transparency. In the special eight
 //!   ([`crate::psblend::fill_is_special`]) the layer's own transparency then blends as Fill does
@@ -30,10 +32,11 @@
 
 use std::borrow::Cow;
 
+use photocraft_color::blend::BlendMode;
 use photocraft_doc::{Knockout, Layer, LayerContent};
 use photocraft_geom::Rect;
 
-use crate::content::render_content_with;
+use crate::content::{fill_frame, render_content_with};
 use crate::extents::recycle_mask;
 use crate::{Buffer, BufferAlloc, Ctx, effects, mask_vals};
 
@@ -250,7 +253,7 @@ pub(crate) fn composite_clipped_individually_with<A: BufferAlloc>(
     scope: Scope,
     alloc: &A,
 ) -> Result<(), A::Error> {
-    if fades_clipped_as_group(layer) {
+    if fades_clipped_as_group(layer, cx.canvas) {
         return composite_clipped_faded_with(layer, clipped, backdrop, cx, scope, alloc);
     }
     let rect = backdrop.rect;
@@ -290,8 +293,11 @@ pub(crate) fn composite_clipped_individually_with<A: BufferAlloc>(
 /// Whether `layer`'s opacity and masks fade it and its individually blended clipped layers
 /// together ([`composite_clipped_faded_with`]). A base with effects or a knockout keeps drawing
 /// them faded on their own, as nothing shows how its masks would shape them in a faded group.
-fn fades_clipped_as_group(layer: &Layer) -> bool {
-    !effects::has_effects(layer) && layer.advanced.knockout == Knockout::None
+/// So does a Dissolve base, whose opacity scatters pixels rather than fading them, and a fill
+/// its masks lay out, which would move without them.
+fn fades_clipped_as_group(layer: &Layer, canvas: Rect) -> bool {
+    let framed_by_masks = matches!(layer.content, LayerContent::Fill(_)) && fill_frame(layer, canvas) != canvas;
+    !effects::has_effects(layer) && layer.advanced.knockout == Knockout::None && layer.blend != BlendMode::Dissolve && !framed_by_masks
 }
 
 /// Blend Clipped Layers as Group off, as Photoshop draws it: the base, then each visible clipped
